@@ -1,0 +1,9 @@
+{
+  "name": "com.swiftdesk.bridge",
+  "description": "SwiftDesk current-tab bridge",
+  "path": "SwiftDesk.exe",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://oneokjbhobngkfldklnafejlejabegge/"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "SwiftDesk · 当前标签页",
+  "description": "自动共享当前普通网页给本机 SwiftDesk。单击立即停止并暂停，再次单击恢复。",
+  "version": "0.4.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuqRcrgytLYXMl4XWIJaYE4CYOquE5rCv/xKOZ3lD3Oj1XLIuWlUJ9k4B1jdHaWprk9n6QPX738z8Q0H1n+3RkJ3PP4ZNIjzqszmjKLAD5yZFJLLQEo+4LL7jaqQWOawgF2N+uNGhOk6PmRrWY9az+YGSoCC1vZKjq9iv11p3gKGt/naHYUAgaI2e08xXl6kK6JnKrOdwq2BgFK9vualkkpUI2dWcTW0b5vx/h0YpNsGKWET4KKdsKQZ6Xda1ei/rYFPC0Bk0SX4XcDK9KqNe089sKBqOGke0zD6bFUg8l2SKSjGhgtaeZZqIU8R2EQtBN46vttjQHEVwVpQtDr1RtwIDAQAB",
+  "permissions": [
+    "storage",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "action": {
+    "default_title": "SwiftDesk · 单击停止或恢复共享"
+  },
+  "background": {
+    "service_worker": "Worker.js"
+  },
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ]
+}
