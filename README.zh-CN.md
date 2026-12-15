@@ -4,9 +4,19 @@
 
 SwiftDesk 是面向 Codex 的 Windows MCP 服务。一次调用即可完成桌面表单填写、点击和结果核对，也可以复用已登录的 Chrome 或 Edge 标签页操作网站。
 
-**服务端 1.0.0** · Windows x64 · .NET Framework 4.8 · 浏览器扩展 0.4.0
+**服务端 1.2.0** · Windows x64 · .NET Framework 4.8 · 浏览器扩展 0.4.1
+
+**主桌面真实输入**　`run` 和按窗口标题执行的 `flow` 使用可见光标与 Windows 键鼠输入。检测到近期操作时，等待连续空闲 1.5 秒，最多排队约 4 秒。执行期间在移动、点击和分段输入之前检查键鼠活动。检测到接管即中止，不自动重放。检测依赖采样，已经发出的输入仍可能生效。浏览器需要真实输入时使用前台窗口的 `run`。扩展的 `web` 和按 `origin` 执行的 `flow` 仍使用 DOM，扩展暂停只作用于共享网页通道。
 
 > **浏览器共享可选。** 启用扩展后，当前选中的非隐身 HTTP/HTTPS 标签页会自动共享给本机服务。单击扩展图标即可停止当前批次并暂停共享，再次点击恢复。需要限制共享范围时，建议使用单独的浏览器配置文件。
+
+## 海獭状态反馈
+
+运行 SwiftDesk.exe --pet-resident 在当前登录期间常显，使用 SwiftDesk.exe --pet-stop 关闭常显实例。常显实例接收本机新版 MCP 传来的动作编号。未启动常显实例时，主会话 MCP 初始化后，橙帽海獭在工作区右下角待机。透明浮层置顶，不获取键盘焦点。左键拖动身体移位，左键拖动橙帽向右放大、向左缩小（72 至 360 像素）。松开时自动保存位置和大小。透明区域可点穿，主桌面执行自动化时整个图层临时点穿。九个状态以收爪、眨眼、伸爪等手绘帧衔接，连续切换会转向最新目标。
+
+- 浮层只显示角色与动作符号。步骤序号及结果保留在工具返回值里。主机在调用工具前的授权不可见，“待确认”对应 SwiftDesk 单次调用确认框。
+- 共享网页逐步反馈使用本包内的扩展 0.4.1。旧版 0.4.0 支持批次结果。扩展升级无需新增权限。子会话不会启动桌宠。
+- 运行 `./SwiftDesk.exe --pet-preview` 可独立预览九种动作，播完自动退出。预览不操作键鼠。要关闭桌宠，在 Codex 的 SwiftDesk 服务配置里设置 `env.SWIFTDESK_PET = "0"`，新服务进程生效。`status.petEnabled` 表示配置是否开启。
 
 ## 编译与试用
 
@@ -43,7 +53,7 @@ tools.flow.approval_mode = "prompt"
 env.SWIFTDESK_NODE = 'C:\Program Files\nodejs\node.exe'
 ~~~
 
-新建 Codex 会话，要求调用 SwiftDesk 的 `status`，确认 `server.version` 返回 `1.0.0`。如需使用[配套技能](swiftdesk/SKILL.md)，将 `swiftdesk` 文件夹复制到 Codex 的技能目录。
+新建 Codex 会话，要求调用 SwiftDesk 的 `status`，确认 `server.version` 返回 `1.2.0`。如需使用[配套技能](swiftdesk/SKILL.md)，将 `swiftdesk` 文件夹复制到 Codex 的技能目录。
 
 ## 复用浏览器登录状态
 

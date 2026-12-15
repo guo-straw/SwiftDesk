@@ -105,6 +105,9 @@ async function batch(request, completed) {
         const { executionContextId } = await cdp('Page.createIsolatedWorld',
             { frameId: frameTree.frame.id, worldName: 'SwiftDesk' }, sessionId);
         for (const step of request.steps) {
+            const index = completed.length + 1;
+            let waiting = false;
+            if (request.progress) process.stdout.write(JSON.stringify({swiftProgress:index}) + '\n');
             const start = performance.now();
             const deadline = start + (step.timeoutMs || 0);
             let delay = 12;
@@ -121,6 +124,8 @@ async function batch(request, completed) {
                     completed.push({ step: completed.length + 1, op: step.op, ms: Math.round(performance.now() - start), ...value });
                     break;
                 }
+                if (request.progress && !waiting) process.stdout.write(JSON.stringify({swiftProgress:-index}) + '\n');
+                waiting = true;
                 const left = deadline - performance.now();
                 if (left <= 0) throw new Notice('没有等到目标控件或内容，请检查网页状态。');
                 await sleep(Math.min(delay, left));

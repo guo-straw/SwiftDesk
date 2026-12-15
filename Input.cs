@@ -34,8 +34,17 @@ internal static class Native
     [DllImport("user32.dll")] internal static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
 }
 
-internal static class Input
+internal sealed class Input
 {
+    readonly Action checkWindow;
+    readonly InputPriority priority;
+
+    internal Input(Action checkWindow, InputPriority priority)
+    {
+        this.checkWindow=checkWindow;
+        this.priority=priority;
+    }
+
     const uint Root = 2;
     const int WheelDelta = 120;
     enum Device : uint { Mouse, Keyboard }
@@ -82,13 +91,15 @@ internal static class Input
         return result.ToArray();
     }
 
-    static void Send(Packet[] packets)
+    void Send(Packet[] packets)
     {
+        checkWindow();
         if (SendInput((uint)packets.Length, packets, Marshal.SizeOf(typeof(Packet))) != packets.Length)
             throw new UserMessage("系统未完整接收输入，请检查窗口权限和已执行的内容。");
+        priority.Sent(null);
     }
 
-    internal static void Chord(ushort[] keys)
+    internal void Chord(ushort[] keys)
     {
         Packet[] packets = new Packet[keys.Length * 2];
         for (int i = 0; i < keys.Length; i++)
@@ -101,12 +112,12 @@ internal static class Input
         Send(packets);
     }
 
-    internal static void Type(string text, Action checkWindow)
+    internal void Type(string text, AutomationElement expected = null)
     {
-        AutomationElement focus = AutomationElement.FocusedElement;
+        AutomationElement focus = expected ?? AutomationElement.FocusedElement;
         if (focus == null || focus.Current.IsPassword)
             throw new UserMessage("请先选中普通输入框。密码请自行输入。");
-        const int Chunk = 32;
+        const int Chunk = 4;
         int start = 0;
         while (start < text.Length)
         {
@@ -119,27 +130,39 @@ internal static class Input
                 packets[i * 2] = new Packet { Kind = Device.Keyboard, Scan = ch, Flags = KeyFlags.Unicode };
                 packets[i * 2 + 1] = new Packet { Kind = Device.Keyboard, Scan = ch, Flags = KeyFlags.Unicode | KeyFlags.Up };
             }
-            checkWindow();
+            if (!focus.Current.HasKeyboardFocus)
+                priority.Yield("focusChanged");
             Send(packets);
             start += count;
+            if (start < text.Length) System.Threading.Thread.Sleep(8);
         }
     }
 
-    internal static void Pointer(Step step, Native.Rect area, IntPtr window, Action checkWindow)
+    internal void Pointer(Step step, Native.Rect area, IntPtr window)
     {
         if (step.X >= area.Width || step.Y >= area.Height)
             throw new UserMessage("坐标超出窗口，请重新查看窗口大小。");
         Native.Point point = new Native.Point { X = area.Left + step.X, Y = area.Top + step.Y };
+        ClickAt(point, window, step.Op, step.Ticks);
+    }
+
+    internal void ClickAt(Native.Point point, IntPtr window, Operation op, int ticks)
+    {
+        checkWindow();
         if (Native.GetAncestor(Native.WindowFromPoint(point), Root) != window || !SetCursorPos(point.X, point.Y))
             throw new UserMessage("操作位置被遮挡或超出屏幕，请先调整窗口。");
+        priority.Sent(point);
+        System.Threading.Thread.Sleep(20);
         checkWindow();
-        if (step.Op == Operation.scroll)
+        if (Native.GetAncestor(Native.WindowFromPoint(point), Root) != window)
+            throw new UserMessage("指针下方的窗口已经变化，已取消点击。");
+        if (op == Operation.scroll)
         {
-            Send(new[] { new Packet { MouseFlags = Mouse.Wheel, Wheel = step.Ticks * WheelDelta } });
+            Send(new[] { new Packet { MouseFlags = Mouse.Wheel, Wheel = ticks * WheelDelta } });
             return;
         }
         Packet down = new Packet { MouseFlags = Mouse.LeftDown };
         Packet up = new Packet { MouseFlags = Mouse.LeftUp };
-        Send(step.Op == Operation.doubleClick ? new[] { down, up, down, up } : new[] { down, up });
+        Send(op == Operation.doubleClick ? new[] { down, up, down, up } : new[] { down, up });
     }
 }

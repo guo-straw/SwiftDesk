@@ -15,6 +15,8 @@ internal sealed class Desktop
     const uint RenderFullContent = 2;
     readonly Request request;
     readonly CancellationToken token;
+    readonly InputPriority priority = new InputPriority();
+    readonly Input input;
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly List<object> completed = new List<object>();
     AutomationElement root;
@@ -26,6 +28,7 @@ internal sealed class Desktop
     {
         this.request = request;
         this.token = token;
+        input = new Input(CheckInput, priority);
     }
 
     internal object Execute()
@@ -40,8 +43,17 @@ internal sealed class Desktop
                 try { acquired = mutex.WaitOne(0); }
                 catch (AbandonedMutexException) { acquired = true; }
                 if (!acquired) throw new UserMessage("另一个会话正在操作桌面，请稍后再试。");
-                try { return Run(); }
-                finally { mutex.ReleaseMutex(); }
+                bool pass = request.Target == Workspace.main && Feedback.Enabled;
+                try
+                {
+                    if (pass) PetWindow.Automation(true);
+                    return Run();
+                }
+                finally
+                {
+                    if (pass) PetWindow.Automation(false);
+                    mutex.ReleaseMutex();
+                }
             }
         }
         catch (UserMessage error) { return Failure(error.Message); }
@@ -52,8 +64,18 @@ internal sealed class Desktop
 
     object Failure(string message)
     {
+        if (stopped || token.IsCancellationRequested) Feedback.Pause("已停止");
+        else if (priority.Reason != null)
+        {
+            switch (priority.Reason)
+            {
+                case "userBusy": Feedback.Pause("键鼠忙"); break;
+                case "userInput": Feedback.Pause("已让出键鼠"); break;
+                default: Feedback.Pause("目标已切换"); break;
+            }
+        }
         return Server.Result(new {
-            message, completed, elapsedMs = clock.ElapsedMilliseconds,
+            message, completed, reason=priority.Reason, idleWaitMs=priority.WaitedMs, elapsedMs = clock.ElapsedMilliseconds,
             pending = pending == null ? null : new {step=completed.Count+1,op=pending.Op.ToString()},
             recovery = request.Tool == Tool.run ? "请先检查窗口的实际结果。中断的动作可能已生效，不要重复提交整批操作。" : "请重新读取目标窗口。"
         }, true, null);
@@ -144,8 +166,8 @@ internal sealed class Desktop
     {
         CheckTime();
         Bounds();
-        if (Native.GetForegroundWindow() != request.Handle)
-            throw new UserMessage("目标窗口不在前台，已暂停输入。请检查是否出现了新窗口。");
+        priority.Check();
+        if (Native.GetForegroundWindow() != request.Handle) priority.Yield("foregroundChanged");
     }
 
     void ResolveTitle()
@@ -172,12 +194,22 @@ internal sealed class Desktop
             if (Native.GetAsyncKeyState(Escape) < 0) stopped = true;
         }, null, 0, 25))
         {
-            if (request.Activate && Native.GetForegroundWindow() != request.Handle)
+            bool writing = request.Steps.Exists(s => s.Op != Operation.wait);
+            if (request.Target == Workspace.main && writing)
             {
+                priority.Begin(CheckTime,token,delegate { Feedback.Show(Pose.Wait,"等待空闲"); });
+                Bounds();
+                priority.Check();
+            }
+            if (writing && request.Activate && Native.GetForegroundWindow() != request.Handle)
+            {
+                if (priority.WaitedMs >= InputPriority.PollMs) priority.Yield("foregroundChanged");
                 Native.SetForegroundWindow(request.Handle);
-                while (Native.GetForegroundWindow() != request.Handle && clock.ElapsedMilliseconds < 400)
+                long deadline = clock.ElapsedMilliseconds + 400;
+                while (Native.GetForegroundWindow() != request.Handle && clock.ElapsedMilliseconds < deadline)
                 {
                     CheckTime();
+                    priority.Check();
                     token.WaitHandle.WaitOne(20);
                 }
             }
@@ -186,6 +218,7 @@ internal sealed class Desktop
                 long start = clock.ElapsedMilliseconds;
                 CheckInput();
                 pending = step;
+                Feedback.DesktopStep(step.Op,completed.Count+1,request.Steps.Count);
                 Perform(step);
                 pending = null;
                 completed.Add(new { step = completed.Count + 1, op = step.Op.ToString(), ms = clock.ElapsedMilliseconds - start });
@@ -193,10 +226,11 @@ internal sealed class Desktop
             if (request.After != Snapshot.none)
             {
                 CheckInput();
+                Feedback.Show(Pose.Locate,"读取结果");
                 return Inspect();
             }
         }
-        return Server.Result(new { completed, window = request.Pid + ":" + request.Handle.ToInt64(), elapsedMs = clock.ElapsedMilliseconds,
+        return Server.Result(new { completed, idleWaitMs=priority.WaitedMs, window = request.Pid + ":" + request.Handle.ToInt64(), elapsedMs = clock.ElapsedMilliseconds,
             foreground = Native.GetForegroundWindow() == request.Handle }, false, null);
     }
 
@@ -204,33 +238,45 @@ internal sealed class Desktop
     {
         switch (step.Op)
         {
-            case Operation.key: Input.Chord(step.Keys); return;
-            case Operation.type: Input.Type(step.Text, CheckInput); return;
+            case Operation.key: input.Chord(step.Keys); return;
+            case Operation.type: input.Type(step.Text); return;
             case Operation.click:
             case Operation.doubleClick:
-            case Operation.scroll: Input.Pointer(step, Bounds(), request.Handle, CheckInput); return;
+            case Operation.scroll: input.Pointer(step, Bounds(), request.Handle); return;
         }
         AutomationElement target = Find(step);
         CheckInput();
+        if (step.Op == Operation.wait) return;
         object pattern;
-        switch (step.Op)
+        if (step.Op == Operation.fill)
         {
-            case Operation.wait: return;
-            case Operation.focus: target.SetFocus(); return;
-            case Operation.invoke:
-                if (!target.TryGetCachedPattern(InvokePattern.Pattern, out pattern))
-                    throw new UserMessage("此控件不支持直接触发，请查看位置后使用点击。");
-                CheckInput();
-                ((InvokePattern)pattern).Invoke();
-                return;
-            case Operation.fill:
-                if (target.Cached.IsPassword) throw new UserMessage("密码请自行输入。");
-                if (!target.TryGetCachedPattern(ValuePattern.Pattern, out pattern) || ((ValuePattern)pattern).Cached.IsReadOnly)
-                    throw new UserMessage("此控件无法直接填写，请确认输入框处于可编辑状态。");
-                CheckInput();
-                ((ValuePattern)pattern).SetValue(step.Text);
-                return;
+            if (target.Cached.IsPassword) throw new UserMessage("密码请自行输入。");
+            if (!target.TryGetCachedPattern(ValuePattern.Pattern, out pattern) || ((ValuePattern)pattern).Cached.IsReadOnly)
+                throw new UserMessage("请先选择可编辑的普通输入框。");
         }
+        if (step.Op == Operation.focus && target.Current.ControlType != ControlType.Edit)
+            throw new UserMessage("真实输入模式只允许点击文本框获取焦点，请明确指定其他控件的动作。");
+        System.Windows.Point point;
+        if (!target.TryGetClickablePoint(out point))
+            throw new UserMessage("目标控件没有可见的点击位置，请先确认窗口未被遮挡。");
+        Feedback.Show(Pose.Click,step.Op == Operation.invoke ? "点击" : "点选控件");
+        input.ClickAt(new Native.Point {X=(int)point.X,Y=(int)point.Y},request.Handle,Operation.click,0);
+        if (step.Op != Operation.fill) return;
+        const int FocusBudgetMs = 350;
+        long deadline = clock.ElapsedMilliseconds + FocusBudgetMs;
+        while (!target.Current.HasKeyboardFocus && clock.ElapsedMilliseconds < deadline)
+        {
+            CheckInput();
+            token.WaitHandle.WaitOne(15);
+        }
+        CheckInput();
+        if (!target.Current.HasKeyboardFocus || target.Current.IsPassword)
+            throw new UserMessage("输入框没有获得焦点，已停止填写。");
+        Feedback.Show(Pose.Type,"填写");
+        input.Chord(Input.ParseKeys("Ctrl+A"));
+        if (!target.Current.HasKeyboardFocus) priority.Yield("focusChanged");
+        if (step.Text.Length == 0) input.Chord(Input.ParseKeys("Backspace"));
+        else input.Type(step.Text, target);
     }
 
     static string Role(ControlType type)
@@ -257,7 +303,6 @@ internal sealed class Desktop
         if (root == null) root = AutomationElement.FromHandle(request.Handle);
         CacheRequest cache = new CacheRequest();
         if (step.Role != null) cache.Add(AutomationElement.ControlTypeProperty);
-        if (step.Op == Operation.invoke) cache.Add(InvokePattern.Pattern);
         if (step.Op == Operation.fill)
         {
             cache.Add(AutomationElement.IsPasswordProperty);
@@ -281,6 +326,7 @@ internal sealed class Desktop
                         if (target != null) return target;
                         long left = deadline - clock.ElapsedMilliseconds;
                         if (left <= 0) break;
+                        Feedback.Show(Pose.Wait,"等待控件");
                         changes.Wait(token, (int)left);
                     }
                 }

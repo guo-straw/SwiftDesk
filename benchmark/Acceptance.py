@@ -163,7 +163,7 @@ def bench(title,args,target):
 def main():
     global phase
     ver=call('status')['server']['version']
-    phase=10 if ver=='1.0.0' else int(ver.split('.')[1])
+    phase=10 if ver in ('1.0.0','1.1.0','1.2.0') else int(ver.split('.')[1])
     results['version']=ver
     results['startupMs']=round(L.startup,2)
     desktop()

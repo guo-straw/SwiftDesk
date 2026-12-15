@@ -64,20 +64,25 @@ internal static class Browser
                 return Server.Result(new { pages = new object[0], running = false }, false, null);
             }
             Write(child, Server.Encode(request));
-            Task<string> line = child.StandardOutput.ReadLineAsync();
             Stopwatch clock = Stopwatch.StartNew();
             bool stopping = false;
-            while (!line.Wait(25))
+            Map response;
+            do
             {
-                if (!stopping && (token.IsCancellationRequested || Native.GetAsyncKeyState(Escape) < 0))
+                Task<string> line = child.StandardOutput.ReadLineAsync();
+                while (!line.Wait(25))
                 {
-                    Write(child, "{\"command\":\"stop\"}");
-                    stopping = true;
+                    if (!stopping && (token.IsCancellationRequested || Native.GetAsyncKeyState(Escape) < 0))
+                    {
+                        Feedback.Pause("已请求停止");
+                        Write(child, "{\"command\":\"stop\"}");
+                        stopping = true;
+                    }
+                    if (clock.ElapsedMilliseconds >= StopMs) throw new UserMessage("网页响应超时，请核对已完成的操作。");
                 }
-                if (clock.ElapsedMilliseconds >= StopMs) throw new UserMessage("网页响应超时，请核对已完成的操作。");
-            }
-            if (line.Result == null) throw new UserMessage("浏览器连接已断开，请重新打开测试页。");
-            Map response = new JavaScriptSerializer().DeserializeObject(line.Result) as Map;
+                if (line.Result == null) throw new UserMessage("浏览器连接已断开，请重新打开测试页。");
+                response = new JavaScriptSerializer().DeserializeObject(line.Result) as Map;
+            } while (Feedback.Progress(response));
             if (response.ContainsKey("ended")) Shutdown();
             return Server.Result(response, response.ContainsKey("message"), null);
         }

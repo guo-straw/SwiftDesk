@@ -4,9 +4,19 @@
 
 SwiftDesk is a Windows MCP server for Codex. Fill a desktop form, click a button and wait for a confirmation in a single tool call. You can also work in a shared Chrome or Edge tab using the site's existing login.
 
-**Server 1.0.0** · Windows x64 · .NET Framework 4.8 · Browser extension 0.4.0
+**Server 1.2.0** · Windows x64 · .NET Framework 4.8 · Browser extension 0.4.1
+
+**Real foreground input**　`run` and window-targeted `flow` use the visible cursor and Windows input events. Recent activity triggers a wait for 1.5 seconds of idle time, up to about 4 seconds. During execution SwiftDesk checks for user activity before pointer moves, clicks and text chunks. Detected takeover stops the batch without replay. Sampling can miss overlapping events and dispatched input may still take effect. For real input in browsers, use `run` on the foreground window. Extension `web` and origin-based `flow` use the DOM. Pausing sharing stops only the shared web channel.
 
 > **Browser sharing is optional.** When enabled, the extension automatically shares the active non-incognito HTTP or HTTPS tab with the local bridge. Click the icon to stop the current batch and pause sharing. Click again to resume. Consider a dedicated browser profile to limit access.
+
+## Otter feedback
+
+Use SwiftDesk.exe --pet-resident to stay visible for the current login, or SwiftDesk.exe --pet-stop to end the resident instance. Without a resident, the main MCP session shows the otter in a transparent topmost layer without taking focus. Drag the otter with the left mouse button to move it. Drag the orange hat horizontally to resize it between 72 and 360 pixels. Placement is saved on release. Empty pixels pass clicks through. The entire layer passes clicks through during desktop automation. Nine poses share hand-drawn transition frames.
+
+- The overlay shows only the character and action symbols. Step details stay in the MCP response. Confirmation reflects the local single-call prompt. Host approvals happen before dispatch.
+- Load the bundled extension 0.4.1 for per-step feedback in shared tabs. Version 0.4.0 still returns batch results. No new permissions are required. Child sessions have no pet.
+- Run `./SwiftDesk.exe --pet-preview` to cycle through all nine poses without sending input. To disable feedback, set `env.SWIFTDESK_PET = "0"` under the Codex SwiftDesk server configuration for the next server process. The `petEnabled` field in the status result reflects this setting.
 
 ## Build and try it
 
@@ -43,7 +53,7 @@ tools.flow.approval_mode = "prompt"
 env.SWIFTDESK_NODE = 'C:\Program Files\nodejs\node.exe'
 ~~~
 
-Start a new Codex session and ask for SwiftDesk `status`. Confirm that `server.version` is `1.0.0`. To add the [optional skill](swiftdesk/SKILL.md), copy the `swiftdesk` directory into your Codex skills directory.
+Start a new Codex session and ask for SwiftDesk `status`. Confirm that `server.version` is `1.2.0`. To add the [optional skill](swiftdesk/SKILL.md), copy the `swiftdesk` directory into your Codex skills directory.
 
 ## Use a signed-in browser
 

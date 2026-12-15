@@ -84,7 +84,7 @@ internal sealed class DeskPreview : Form
     DeskPreview(int p,int c)
     {
         parent=p;child=c;
-        Text="SwiftDesk 1.0.0 | 实时预览";
+        Text="SwiftDesk 1.2.0 | 实时预览";
         FormBorderStyle=FormBorderStyle.None;
         StartPosition=FormStartPosition.Manual;
         ClientSize=new Size(562,390);

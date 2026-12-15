@@ -64,7 +64,8 @@ internal static class TabBridge
         try
         {
             Map hello = new JavaScriptSerializer().DeserializeObject(Receive(input)) as Map;
-            if (Contract.StringField(hello, "version") != "0.4.0") return;
+            string version = Contract.StringField(hello, "version");
+            if (version != "0.4.0" && version != "0.4.1") return;
             Engine engine = (Engine)Enum.Parse(typeof(Engine), (string)hello["browser"]);
             PipeSecurity security = new PipeSecurity();
             security.SetAccessRuleProtection(true, false);
@@ -94,12 +95,29 @@ internal static class TabBridge
                         if (line == null) continue;
                         Post(output, line);
                         Task<string> stop = reader.ReadLineAsync();
-                        if (Task.WaitAny(next, stop) == 1) Post(output, "{\"command\":\"stop\"}");
-                        string reply = next.GetAwaiter().GetResult();
-                        next = Task.Run(() => Receive(input));
-                        byte[] result = Utf8.GetBytes(reply + "\n");
-                        try { server.Write(result, 0, result.Length); server.WaitForPipeDrain(); }
-                        catch (IOException) { }
+                        bool stopped = false;
+                        for (;;)
+                        {
+                            if (!stopped && Task.WaitAny(next, stop) == 1)
+                            {
+                                Post(output, "{\"command\":\"stop\"}");
+                                stopped = true;
+                            }
+                            string reply = next.GetAwaiter().GetResult();
+                            next = Task.Run(() => Receive(input));
+                            bool progress = reply.StartsWith("{\"swiftProgress\":",StringComparison.Ordinal);
+                            byte[] result = Utf8.GetBytes(reply + "\n");
+                            try
+                            {
+                                server.Write(result,0,result.Length);
+                                if (!progress) server.WaitForPipeDrain();
+                            }
+                            catch (IOException)
+                            {
+                                if (progress) return;
+                            }
+                            if (!progress) break;
+                        }
                     }
                 }
             }
@@ -120,20 +138,27 @@ internal static class TabBridge
                 if (!SameProgram(pipe, false)) throw new UserMessage("共享端与当前版本不同，请重新授权标签页。");
                 StreamWriter writer = new StreamWriter(pipe, Utf8) { AutoFlush = true };
                 writer.WriteLine(Server.Encode(data));
-                Task<string> response = new StreamReader(pipe, Utf8).ReadLineAsync();
+                StreamReader reader = new StreamReader(pipe, Utf8);
                 Stopwatch elapsed = Stopwatch.StartNew();
                 bool stop = false;
-                while (!response.Wait(35))
+                Map frame;
+                do
                 {
-                    if (!stop && (token.IsCancellationRequested || Native.GetAsyncKeyState(Escape) < 0))
+                    Task<string> response = reader.ReadLineAsync();
+                    while (!response.Wait(35))
                     {
-                        writer.WriteLine("stop");
-                        stop = true;
+                        if (!stop && (token.IsCancellationRequested || Native.GetAsyncKeyState(Escape) < 0))
+                        {
+                            if (!discovery) Feedback.Pause("已请求停止");
+                            writer.WriteLine("stop");
+                            stop = true;
+                        }
+                        if (elapsed.ElapsedMilliseconds > (discovery ? 1200 : 23000)) throw new TimeoutException();
                     }
-                    if (elapsed.ElapsedMilliseconds > (discovery ? 1200 : 23000)) throw new TimeoutException();
-                }
-                if (response.Result == null) throw new EndOfStreamException();
-                return new JavaScriptSerializer().DeserializeObject(response.Result) as Map;
+                    if (response.Result == null) throw new EndOfStreamException();
+                    frame = new JavaScriptSerializer().DeserializeObject(response.Result) as Map;
+                } while (Feedback.Progress(frame));
+                return frame;
             }
         }
         catch (TimeoutException)
@@ -176,6 +201,7 @@ internal static class TabBridge
             throw new UserMessage("请选择 status 中列出的共享页。");
         if (token.IsCancellationRequested) throw new UserMessage("已取消网页操作。");
         Map result = Exchange(engine, request, token, false);
+        if (result.ContainsKey("paused")) Feedback.Pause("共享已暂停");
         return Server.Result(result, result.ContainsKey("message"), null);
     }
 }

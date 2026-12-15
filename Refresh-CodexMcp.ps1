@@ -15,7 +15,7 @@ $start.RedirectStandardOutput = $true
 $start.CreateNoWindow = $true
 $proxy = [System.Diagnostics.Process]::Start($start)
 try {
-    $proxy.StandardInput.WriteLine('{"id":1,"method":"initialize","params":{"clientInfo":{"name":"swiftdesk_refresh","version":"1.0.0"},"capabilities":{"experimentalApi":true}}}')
+    $proxy.StandardInput.WriteLine('{"id":1,"method":"initialize","params":{"clientInfo":{"name":"swiftdesk_refresh","version":"1.2.0"},"capabilities":{"experimentalApi":true}}}')
     $proxy.StandardInput.Flush()
     $deadline = [System.Diagnostics.Stopwatch]::StartNew()
     $expected = 1

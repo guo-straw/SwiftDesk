@@ -7,7 +7,7 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
 
 internal sealed class UserMessage : Exception
 {
@@ -17,7 +17,7 @@ internal sealed class UserMessage : Exception
 internal static class Server
 {
     static readonly object Gate = new object();
-    static readonly object Info = new { name = "SwiftDesk", version = "1.0.0" };
+    static readonly object Info = new { name = "SwiftDesk", version = "1.2.0" };
     static readonly object Capabilities = new { tools = new { listChanged = false } };
     static readonly string[] Legacy = { "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05" };
     static object current;
@@ -85,7 +85,15 @@ internal static class Server
 
     static object Execute(Request request, CancellationToken token)
     {
-        return Activity.Execute(request,delegate {return Routed(request,token);});
+        Feedback.Begin(request);
+        bool failed = true;
+        try
+        {
+            Map result = (Map)Activity.Execute(request,delegate {return Routed(request,token);});
+            failed = (bool)result["isError"];
+            return result;
+        }
+        finally { Feedback.Finish(failed,token.IsCancellationRequested); }
     }
 
     static object Routed(Request request, CancellationToken token)
@@ -110,7 +118,7 @@ internal static class Server
             string browserNotice=null;
             try {shared=TabBridge.Pages(token);}
             catch(UserMessage e){browserNotice=e.Message;}
-            return Result(new { server = Info, child = ChildLink.State(), shared, browserNotice, isolated = Browser.Running,
+            return Result(new { server = Info, petEnabled = Feedback.Enabled, child = ChildLink.State(), shared, browserNotice, isolated = Browser.Running,
                 extensionFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "extension") }, false, null);
         }
         if (request.Tool == Tool.web) return Browser.Call(request.Web, token);
@@ -136,9 +144,13 @@ internal static class Server
                 const int Ok = 1;
                 string target = request.Tool == Tool.run ? (request.Target==Workspace.child?"子会话窗口 ":"主桌面窗口 ") + (request.Handle == IntPtr.Zero ? request.ExpectedTitle : request.Pid + ":" + request.Handle.ToInt64()) :
                     "已共享网页 " + (string)request.Web["origin"];
+                Feedback.Confirm();
                 if (MessageBox(IntPtr.Zero, "允许本次操作吗？目标为" + target + "。\n\n" + Encode(call),
                     "SwiftDesk · 单次调用", Confirm) != Ok)
+                {
+                    Feedback.CancelConfirm();
                     throw new UserMessage("已取消，未执行本批操作。");
+                }
             }
             Map result = (Map)Execute(request, CancellationToken.None);
             Send(result);
@@ -155,6 +167,8 @@ internal static class Server
         object id;
         if (!message.TryGetValue("id", out id))
         {
+            if (method == "notifications/initialized" && Feedback.Enabled)
+                PetWindow.Publish(new PetFrame(Pose.Idle,"待机"));
             if (method == "notifications/cancelled" && args != null)
                 lock (Gate)
                     if (cancel != null && args.ContainsKey("requestId") && Object.Equals(args["requestId"], current))
@@ -168,7 +182,7 @@ internal static class Server
                 string version = Contract.StringField(args, "protocolVersion");
                 Reply(id, new { protocolVersion = Array.IndexOf(Legacy, version) >= 0 ? version : Legacy[0],
                     capabilities = Capabilities, serverInfo = Info,
-                    instructions = "Use main by default, even if a child is connected. Use flow with an exact expectedTitle or a web origin for a known authorized batch. Do not open apps or change targets on a miss. Read a named window with windows(filter, inspect=true). Use inspect(since=revision) for changes. End known workflows with a wait for the success state instead of a full snapshot. Check completed and pending before any retry. Only when the user explicitly requests the Windows child session, first verify child.ready and pass desktop=child on windows, inspect and run. Never silently switch desktops. For existing sessions use status and web reuse on a shared tab, or windows with browser and run on the current visible page. Use open only for an isolated session. For repeated same-site menu links use a single tour step with explicit items and a heading selector. Sharing is automatic on normal HTTP(S) tabs. Only act on user-requested targets." });
+                    instructions = "Use main by default, even if a child is connected. Prefer real foreground input via run or flow with exact expectedTitle. Stop on user takeover. Do not resume automatically. Do not open apps or change targets on a miss. Read a named window with windows(filter, inspect=true). Use inspect(since=revision) for changes. End known workflows with a wait for the success state instead of a full snapshot. Check completed and pending before any retry. Only when the user explicitly requests the Windows child session, first verify child.ready and pass desktop=child on windows, inspect and run. Never silently switch desktops. For existing sessions verify the target with status and windows. Use run on the current visible page for real input. Web and flow by origin use DOM. Use DOM writes only on explicit request. Use open only for an isolated session. For explicitly requested DOM menu tours use a single tour step with explicit items and a heading selector. Sharing is automatic on normal HTTP(S) tabs. Only act on user-requested targets." });
                 break;
             case "resources/list": Reply(id, new { resources = new object[0] }); break;
             case "resources/templates/list": Reply(id, new { resourceTemplates = new object[0] }); break;
@@ -186,6 +200,22 @@ internal static class Server
     {
         if (args.Length > 0 && args[0] == TabBridge.Extension) { TabBridge.Host(); return; }
         Native.SetProcessDpiAwarenessContext(new IntPtr(-4));
+        if (args.Length == 1 && (args[0] == "--pet-resident" || args[0] == "--pet-stop"))
+        {
+            Thread host = new Thread(delegate() { PetWindow.Stay(args[0] == "--pet-stop"); });
+            host.SetApartmentState(ApartmentState.STA);
+            host.Start();
+            host.Join();
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--pet-preview")
+        {
+            Thread preview = new Thread(delegate() { new PetWindow(true).Run(); });
+            preview.SetApartmentState(ApartmentState.STA);
+            preview.Start();
+            preview.Join();
+            return;
+        }
         UTF8Encoding utf8 = new UTF8Encoding(false);
         output = new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true, NewLine = "\n" };
         StreamReader input = new StreamReader(Console.OpenStandardInput(), utf8);

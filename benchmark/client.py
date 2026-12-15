@@ -28,7 +28,7 @@ class Link:
         time.sleep(.1)
     print('MCP',[(r['name'],r['runtimeStatus'],r['serverInfo'],list(r['tools']),r['toolsError']) for r in rows],round((clock()-self.t0)*1000,1),'ms',flush=True)
     assert rows and rows[0]['runtimeStatus']=='connected'
-    assert rows[0]['serverInfo']['version']=='1.0.0'
+    assert rows[0]['serverInfo']['version']=='1.2.0'
     self.startup=(clock()-self.t0)*1000
     fresh=pids()-before
     assert len(fresh)==1,len(fresh)

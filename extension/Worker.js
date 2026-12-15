@@ -88,12 +88,15 @@ async function refresh() {
     showSharing();
 }
 
-async function perform(link, request, job) {
+async function perform(link, request, job, send) {
     const completed = [];
     const start = performance.now();
     let message, pending;
     try {
         for (const step of request.steps) {
+            let waiting = false;
+            const index = completed.length + 1;
+            if (request.progress) send({swiftProgress:index});
             const since = performance.now();
             let delay = firstRetryMs;
             let action = step;
@@ -125,6 +128,8 @@ async function perform(link, request, job) {
                 if (value.clicked) {
                     clicked = sent;
                     pending.phase = 'verify';
+                    if (request.progress && !waiting) send({swiftProgress:-index});
+                    waiting = true;
                     action = { op: 'read', selector: step.verify, text: step.item, compact: true, memory: step.memory };
                     delay = firstRetryMs;
                     continue;
@@ -138,6 +143,8 @@ async function perform(link, request, job) {
                     pending = undefined;
                     break;
                 }
+                if (request.progress && !waiting) send({swiftProgress:-index});
+                waiting = true;
                 const left = step.timeoutMs - (performance.now() - since);
                 if (left <= 0) throw new Error('没有等到目标控件或文字，请检查网页。');
                 await pause(Math.min(left, delay));
@@ -145,7 +152,7 @@ async function perform(link, request, job) {
             }
         }
     } catch (e) { message = e.message; }
-    return { completed, elapsedMs: Math.round(performance.now() - start), ...(message ? {message, pending} : {}) };
+    return { completed, ...(job.stop ? {paused:true} : {}), elapsedMs: Math.round(performance.now() - start), ...(message ? {message, pending} : {}) };
 }
 
 async function dispatch(channel, request) {
@@ -163,7 +170,7 @@ async function dispatch(channel, request) {
     const link = shared;
     if (!link || paused || (request.command !== 'pages' &&
         (request.page !== link.page || request.origin !== link.origin))) {
-        send({ message: '共享已暂停或目标已变化，请重新查看状态。' });
+        send({ paused:true, message: '共享已暂停或目标已变化，请重新查看状态。' });
         return;
     }
     if (request.command === 'pages') {
@@ -182,7 +189,7 @@ async function dispatch(channel, request) {
     }
     const job = { stop: false };
     running = job;
-    try { send(await perform(link, request, job)); }
+    try { send(await perform(link, request, job, send)); }
     finally {
         running = null;
         if (!shared) disconnect();

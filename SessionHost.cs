@@ -56,7 +56,7 @@ internal sealed class SessionHost : Form
     SessionHost(string file)
     {
         trace=file;
-        Text="SwiftDesk 1.0.0  |  本机子会话";
+        Text="SwiftDesk 1.2.0  |  本机子会话";
         ClientSize=new Size(720,490);
         Font=new Font("Microsoft YaHei UI",10);
         StartPosition=FormStartPosition.Manual;

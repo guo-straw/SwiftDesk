@@ -13,7 +13,7 @@ const port = { onMessage:on('message'), onDisconnect:on('disconnect'), disconnec
 const chrome = {
     action:{onClicked:on('toggle'), setBadgeBackgroundColor(){}, setBadgeText(x){store.badge=x.text;}, setTitle(){}},
     windows:{onFocusChanged:on('focus'),WINDOW_ID_NONE:-1},
-    runtime:{getManifest:()=>({version:'0.4.0'}),connectNative:()=>port},
+    runtime:{getManifest:()=>({version:'0.4.1'}),connectNative:()=>port},
     storage:{local:{get:async x=>({...x,...store}),set:x=>Object.assign(store,x)}},
     tabs:{query:async()=>[tab],get:async()=>tab,onActivated:on('active'),onRemoved:on('remove'),
         onDetached:on('detach'),onReplaced:on('replace'),onUpdated:on('update')},
@@ -55,7 +55,11 @@ async function current(){
     const tour={op:'visit',selector:'button',text:'Solutions',item:'A',verify:'h1',memory:true,timeoutMs:200};
     const batch=(...steps)=>listeners.message({command:'batch',page,origin,steps});
     links=['A','B'].map(x=>new HTMLAnchorElement(x));
-    await batch(tour,{...tour,item:'B'});
+    const firstFrame = replies.length;
+    await listeners.message({command:'batch',page,origin,steps:[tour,{...tour,item:'B'}],progress:true});
+    const frames = replies.slice(firstFrame,-1);
+    assert.deepEqual(frames.map(x=>x.swiftProgress),[1,-1,2,-2]);
+    assert.ok(frames.every(x=>Object.keys(x).length===1));
     assert.equal(replies.at(-1).completed[1].text,'B');
     assert.equal(replies.at(-1).completed[0].memory.usedBytes,null);
     links[1].origin='https://other.test';
@@ -73,6 +77,7 @@ async function current(){
     const job=batch(tour,tour);
     await wait(4);await listeners.toggle();await job;
     assert.equal(count,5);
+    assert.equal(replies.at(-1).paused,true);
     assert.equal(store.badge,'OFF');
     assert.match(replies.at(-1).message,/停止/);
     load();await wait(4);
